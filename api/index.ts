@@ -122,6 +122,70 @@ function sanitizeLogoUrl(raw: any): string {
   throw new Error("رابط اللوجو غير صالح. يرجى إدخال رابط صورة يبدأ بـ https:// أو http:// أو رفع صورة من جهازك.");
 }
 
+async function fetchSafeCenterLogoAsDataUrl(rawUrl: string): Promise<string> {
+  const trimmed = String(rawUrl || "").trim();
+  if (!trimmed) return "";
+  if (trimmed.toLowerCase().startsWith("data:image/")) {
+    return trimmed;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return "";
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
+  const host = (parsed.hostname || "").toLowerCase().trim();
+  if (
+    !host ||
+    !host.includes(".") ||
+    host === "localhost" ||
+    host.endsWith(".local") ||
+    host.endsWith(".internal") ||
+    host.endsWith(".localhost") ||
+    /^10\./.test(host) ||
+    /^127\./.test(host) ||
+    /^169\.254\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^0\./.test(host) ||
+    /^172\.(1[6-9]|2[0-9]|3[0-1])\./.test(host) ||
+    /^\[?(fc|fd|fe80|::1)/i.test(host)
+  ) {
+    return "";
+  }
+
+  const candidateUrls: string[] = [];
+  const driveId = extractGoogleDriveFileIdServer(trimmed);
+  if (driveId) {
+    candidateUrls.push(
+      `https://drive.google.com/thumbnail?id=${driveId}&sz=w1000`,
+      `https://lh3.googleusercontent.com/d/${driveId}=w1000`,
+      `https://drive.google.com/uc?export=view&id=${driveId}`
+    );
+  } else {
+    candidateUrls.push(trimmed);
+  }
+
+  for (const candidate of candidateUrls) {
+    try {
+      const resp = await fetch(candidate, {
+        redirect: "follow",
+        signal: AbortSignal.timeout(6000),
+        headers: { Accept: "image/png,image/jpeg,image/webp,image/gif,*/*;q=0.8" },
+      });
+      if (!resp.ok) continue;
+      const contentType = String(resp.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
+      if (!contentType.startsWith("image/") || contentType.includes("svg")) continue;
+      const buf = Buffer.from(await resp.arrayBuffer());
+      if (buf.length === 0 || buf.length > 2 * 1024 * 1024) continue;
+      return `data:${contentType};base64,${buf.toString("base64")}`;
+    } catch {
+      // try next candidate
+    }
+  }
+  return "";
+}
+
 // Helper to create default settings map for a center
 function buildStarterSettings(centerName: string, emptyTemplate = false): Record<string, any> {
   if (emptyTemplate) {
@@ -1661,6 +1725,17 @@ export default async function handler(req: any, res: any) {
       case "getAppSettings": {
         const center = await requireValidCenter(reqCenterId);
         result = await getCenterSettingsInternal(center.id, center.name);
+        break;
+      }
+
+      case "getCenterLogosDataUrls": {
+        const center = await requireValidCenter(reqCenterId);
+        const settings = await getCenterSettingsInternal(center.id, center.name);
+        const [right, left] = await Promise.all([
+          fetchSafeCenterLogoAsDataUrl(settings.logo_right_url || ""),
+          fetchSafeCenterLogoAsDataUrl(settings.logo_left_url || ""),
+        ]);
+        result = { right, left };
         break;
       }
 

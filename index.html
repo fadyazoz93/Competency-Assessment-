@@ -16,6 +16,8 @@
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/html2canvas@1.4.1/dist/html2canvas.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
   <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
   <style>
     @import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
@@ -726,11 +728,11 @@
       }
     }
 
-    /* Print Tweaks - Strictly Preserved & Isolated */
+    /* Print Tweaks - Strictly Preserved & Optimized for Mobile + Desktop A4 PDF Output */
     @media print {
       @page {
-        size: auto;
-        margin: 5mm 6mm 5mm 6mm; /* Dynamic margin that adapts cleanly to both A4 and Letter paper */
+        size: A4 portrait;
+        margin: 7mm 8mm;
       }
       
       .no-print, .fx-ripple-wave { display: none !important; }
@@ -752,15 +754,19 @@
         border-color: #cbd5e1 !important;
       }
 
-      tr, .report-table tr {
-        break-inside: avoid;
+      tr, .report-table tr, .indiv-print-table tr {
+        break-inside: avoid !important;
+        page-break-inside: avoid !important;
       }
       
       html, body { 
+        display: block !important;
+        width: 100% !important;
         height: auto !important;
         min-height: 0 !important;
         max-height: none !important;
-        background-color: white !important; 
+        background-color: #ffffff !important;
+        background-image: none !important;
         margin: 0 !important; 
         padding: 0 !important;
         overflow: visible !important;
@@ -768,18 +774,29 @@
         print-color-adjust: exact !important;
       }
       
-      #main-content, #report, #rep-content, #rep-tables { 
-        background-color: white !important; 
+      #main-content, #report, #rep-content, #rep-tables, #individuals { 
+        display: block !important;
+        background-color: #ffffff !important; 
         margin: 0 !important; 
         padding: 0 !important; 
         width: 100% !important;
         max-width: 100% !important;
+        height: auto !important;
         min-height: 0 !important;
         max-height: none !important;
         overflow: visible !important;
         box-shadow: none !important;
         border: none !important;
         gap: 0 !important;
+      }
+
+      .overflow-x-auto, .overflow-y-auto, .overflow-hidden {
+        overflow: visible !important;
+        max-height: none !important;
+      }
+
+      .print-table-row {
+        display: table-row !important;
       }
 
       .shadow-md, .shadow-lg, .shadow-sm, .shadow, .shadow-2xs { box-shadow: none !important; }
@@ -875,23 +892,40 @@
       body.indiv-selected-table-printing tr.indiv-unselected-row {
         display: none !important;
       }
-      body.indiv-batch-printing #individuals {
+      body.indiv-batch-printing #individuals,
+      body.indiv-batch-printing header,
+      body.indiv-batch-printing #mobile-menu {
         display: none !important;
       }
       body.indiv-batch-printing #indiv-batch-print-container {
         display: block !important;
+        width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
       }
       .indiv-print-card {
         display: block !important;
         width: 100% !important;
+        max-width: 194mm !important;
+        margin: 0 auto !important;
         background: #ffffff !important;
         page-break-after: always !important;
         break-after: page !important;
-        padding: 2mm 0 !important;
+        padding: 0 !important;
+        box-sizing: border-box !important;
+        color: #0f172a !important;
       }
       .indiv-print-card:last-child {
         page-break-after: auto !important;
         break-after: auto !important;
+      }
+      .indiv-print-card .indiv-meta-grid {
+        display: grid !important;
+        grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+      }
+      .indiv-print-card .indiv-two-col {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
       }
       .indiv-print-card .indiv-print-bottom {
         page-break-inside: avoid !important;
@@ -899,6 +933,7 @@
       }
       .indiv-print-card .indiv-print-table {
         width: 100% !important;
+        table-layout: fixed !important;
         border-collapse: collapse !important;
         font-size: 9pt !important;
       }
@@ -908,6 +943,7 @@
         font-size: 9pt !important;
         line-height: 1.35 !important;
         border: 1px solid #64748b !important;
+        word-wrap: break-word !important;
       }
       .indiv-print-card .indiv-print-table thead th {
         background-color: #f1f5f9 !important;
@@ -2378,6 +2414,9 @@
                 <button type="button" onclick="printAllIndividualsTable()" class="bg-slate-900 text-white px-4 py-2 rounded-xl hover:bg-black text-xs font-semibold flex items-center gap-1.5 transition">
                    <i class="fas fa-print"></i> طباعة الجدول
                 </button>
+                <button type="button" onclick="exportIndividualsTableAsPdf(false)" class="bg-rose-600 text-white px-3.5 py-2 rounded-xl hover:bg-rose-700 text-xs font-bold flex items-center gap-1.5 transition" title="تحميل الجدول كملف PDF منسق A4 للهاتف والحاسب">
+                   <i class="fas fa-file-pdf"></i> PDF للجدول
+                </button>
              </div>
           </div>
           
@@ -2425,6 +2464,10 @@
                 <button type="button" onclick="printSelectedIndividualsTable()" class="bg-slate-800 hover:bg-slate-900 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition">
                    <i class="fas fa-table"></i>
                    <span>طباعة الجدول المحدد</span>
+                </button>
+                <button type="button" onclick="exportIndividualsTableAsPdf(true)" class="bg-rose-600 hover:bg-rose-700 text-white px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition">
+                   <i class="fas fa-file-pdf"></i>
+                   <span>PDF للمحدد</span>
                 </button>
                 <button type="button" onclick="clearIndividualSelection()" class="bg-white hover:bg-slate-100 text-slate-600 border border-[#E2E8F0] px-3 py-2 rounded-xl text-xs font-semibold transition">
                    إلغاء التحديد
@@ -2489,16 +2532,22 @@
                    <p id="indiv-preview-subtitle" class="text-[11px] text-slate-500 truncate">عرض مطابق تماماً لشكل الورقة عند الطباعة</p>
                 </div>
              </div>
-             <div class="flex items-center gap-2">
+             <div class="flex items-center gap-2 flex-wrap">
                 <button type="button" onclick="triggerBatchFormsPrint()" class="px-4 py-2 rounded-xl text-xs font-bold text-white bg-[#0D9488] hover:bg-[#0F766E] transition flex items-center gap-1.5 shadow-xs">
                    <i class="fas fa-print"></i> طباعة الآن
+                </button>
+                <button type="button" onclick="exportPendingFormsAsPdf(false)" class="px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 transition flex items-center gap-1.5 shadow-xs" title="تحميل الاستمارة كملف PDF مطابق تماماً للطباعة">
+                   <i class="fas fa-file-pdf"></i> تحميل PDF
+                </button>
+                <button type="button" id="btn-share-indiv-pdf" onclick="exportPendingFormsAsPdf(true)" class="hidden px-3.5 py-2 rounded-xl text-xs font-bold text-white bg-[#0284C7] hover:bg-[#0369A1] transition flex items-center gap-1.5 shadow-xs" title="مشاركة أو طباعة ملف PDF مباشرة من الهاتف">
+                   <i class="fas fa-share-alt"></i> طباعة / مشاركة PDF
                 </button>
                 <button type="button" onclick="closeIndividualPrintPreview()" class="px-3.5 py-2 rounded-xl text-xs font-bold text-slate-600 bg-white border border-[#E2E8F0] hover:bg-slate-100 transition">
                    إغلاق
                 </button>
              </div>
           </div>
-          <div id="indiv-print-preview-sheets" class="p-4 md:p-6 overflow-y-auto flex-1 space-y-6"></div>
+          <div id="indiv-print-preview-sheets" class="p-3 sm:p-4 md:p-6 overflow-y-auto overflow-x-auto flex-1 space-y-6"></div>
        </div>
     </div>
 
@@ -2843,11 +2892,17 @@
        hide('indiv-selection-bar');
        if (el('questions-container')) el('questions-container').innerHTML = '';
        hide('questions-area');
+       if (typeof cachedCenterLogoDataUrls !== 'undefined') {
+          cachedCenterLogoDataUrls.key = '';
+          cachedCenterLogoDataUrls.right = '';
+          cachedCenterLogoDataUrls.left = '';
+       }
        updateHeaderLogos('', '');
     }
 
     // --- Navigation & Active State ---
     function nav(pageId) {
+       if (typeof cleanupIndividualPrintModes === 'function') cleanupIndividualPrintModes();
        if (!activeCenter) {
           openCenterLoginPage();
           return;
@@ -6150,13 +6205,21 @@
        updateIndividualSelectionUI();
     }
 
-    // --- Printing Helpers for Individual Assessments ---
+    // --- Printing & Mobile PDF Helpers for Individual Assessments ---
+    const cachedCenterLogoDataUrls = { key: '', right: '', left: '' };
+
     function cleanupIndividualPrintModes() {
        document.body.classList.remove('indiv-selected-table-printing', 'indiv-batch-printing');
-       const container = el('indiv-batch-print-container');
-       if (container) container.innerHTML = '';
     }
     window.addEventListener('afterprint', cleanupIndividualPrintModes);
+    if (window.matchMedia) {
+       try {
+          const printMql = window.matchMedia('print');
+          const onPrintMediaChange = (e) => { if (!e.matches) cleanupIndividualPrintModes(); };
+          if (printMql.addEventListener) printMql.addEventListener('change', onPrintMediaChange);
+          else if (printMql.addListener) printMql.addListener(onPrintMediaChange);
+       } catch {}
+    }
 
     function printAllIndividualsTable() {
        cleanupIndividualPrintModes();
@@ -6171,7 +6234,6 @@
        cleanupIndividualPrintModes();
        document.body.classList.add('indiv-selected-table-printing');
        window.print();
-       setTimeout(cleanupIndividualPrintModes, 1200);
     }
 
     function printSingleIndividualForm(idx) {
@@ -6200,6 +6262,18 @@
     }
 
     let pendingPrintAssessments = [];
+
+    function canMobileSharePdfFiles() {
+       try {
+          if (typeof navigator === 'undefined' || typeof navigator.share !== 'function' || typeof navigator.canShare !== 'function') {
+             return false;
+          }
+          const testFile = new File(['test'], 'test.pdf', { type: 'application/pdf' });
+          return Boolean(navigator.canShare({ files: [testFile] }));
+       } catch {
+          return false;
+       }
+    }
 
     function openSampleIndividualFormPreview() {
        const todayStr = new Date().toISOString().slice(0, 10);
@@ -6238,31 +6312,354 @@
 
        const cardsHtml = buildIndividualPrintCardsHtml(pendingPrintAssessments, true);
        sheetsEl.innerHTML = cardsHtml;
+       // Pre-populate hidden print container immediately so logos decode before tapping Print
+       renderBatchIndividualPrintCards(pendingPrintAssessments);
 
        if (el('indiv-preview-title')) {
           el('indiv-preview-title').innerText = customTitle || `معاينة الاستمارة المطبوعة (${pendingPrintAssessments.length} ${pendingPrintAssessments.length === 1 ? 'استمارة' : 'استمارات'})`;
        }
        if (el('indiv-preview-subtitle')) {
           el('indiv-preview-subtitle').innerText = pendingPrintAssessments.length > 1
-             ? `سيتم طباعة كل تقييم في صفحة مستقلة (${pendingPrintAssessments.length} صفحات)`
-             : 'عرض مطابق تماماً لشكل الورقة عند الطباعة';
+             ? `سيتم طباعة كل تقييم في صفحة A4 مستقلة (${pendingPrintAssessments.length} صفحات)`
+             : 'عرض مطابق تماماً لشكل ورقة A4 / PDF عند الطباعة من الهاتف أو الحاسب';
+       }
+       const shareBtn = el('btn-share-indiv-pdf');
+       if (shareBtn) {
+          if (canMobileSharePdfFiles()) shareBtn.classList.remove('hidden');
+          else shareBtn.classList.add('hidden');
        }
 
        show('indiv-print-preview-modal');
     }
 
     function closeIndividualPrintPreview() {
+       cleanupIndividualPrintModes();
        hide('indiv-print-preview-modal');
     }
 
     function triggerBatchFormsPrint() {
        if (!Array.isArray(pendingPrintAssessments) || pendingPrintAssessments.length === 0) return;
-       renderBatchIndividualPrintCards(pendingPrintAssessments);
+       const container = el('indiv-batch-print-container');
+       if (!container || !container.innerHTML.trim()) {
+          renderBatchIndividualPrintCards(pendingPrintAssessments);
+       }
        document.body.classList.remove('indiv-selected-table-printing');
        document.body.classList.add('indiv-batch-printing');
+       // Call window.print() synchronously inside the user tap gesture so mobile Safari/Chrome/WebViews allow it reliably
+       window.print();
+    }
+
+    function resolveLogosForPdfGeneration() {
+       return new Promise((resolve) => {
+          const rightRaw = String(config.logo_right_url || '').trim();
+          const leftRaw = String(config.logo_left_url || '').trim();
+          if (!rightRaw && !leftRaw) {
+             resolve({ right: '', left: '' });
+             return;
+          }
+          const bothAlreadyDataUrl =
+             (!rightRaw || rightRaw.toLowerCase().startsWith('data:image/')) &&
+             (!leftRaw || leftRaw.toLowerCase().startsWith('data:image/'));
+          if (bothAlreadyDataUrl) {
+             resolve({ right: rightRaw, left: leftRaw });
+             return;
+          }
+          const cacheKey = `${activeCenter ? activeCenter.id : ''}___${rightRaw}___${leftRaw}`;
+          if (cachedCenterLogoDataUrls.key === cacheKey) {
+             resolve({ right: cachedCenterLogoDataUrls.right, left: cachedCenterLogoDataUrls.left });
+             return;
+          }
+          google.script.run
+             .withSuccessHandler(res => {
+                const right = (res && res.right) ? res.right : (rightRaw.toLowerCase().startsWith('data:image/') ? rightRaw : '');
+                const left = (res && res.left) ? res.left : (leftRaw.toLowerCase().startsWith('data:image/') ? leftRaw : '');
+                cachedCenterLogoDataUrls.key = cacheKey;
+                cachedCenterLogoDataUrls.right = right;
+                cachedCenterLogoDataUrls.left = left;
+                resolve({ right, left });
+             })
+             .withFailureHandler(() => {
+                resolve({
+                   right: rightRaw.toLowerCase().startsWith('data:image/') ? rightRaw : '',
+                   left: leftRaw.toLowerCase().startsWith('data:image/') ? leftRaw : ''
+                });
+             })
+             .getCenterLogosDataUrls();
+       });
+    }
+
+    async function waitImagesInsideElement(rootEl) {
+       const imgs = Array.from(rootEl.querySelectorAll('img'));
+       await Promise.all(imgs.map(img => new Promise(res => {
+          if (img.complete && img.naturalWidth > 0) {
+             if (typeof img.decode === 'function') {
+                img.decode().then(res).catch(res);
+             } else {
+                res();
+             }
+             return;
+          }
+          const done = () => res();
+          img.addEventListener('load', done, { once: true });
+          img.addEventListener('error', done, { once: true });
+          setTimeout(done, 3500);
+       })));
+    }
+
+    function sanitizePdfFileName(base) {
+       return String(base || 'competency_assessment')
+          .replace(/[\\/:*?"<>|]+/g, '_')
+          .replace(/\s+/g, '_')
+          .slice(0, 90);
+    }
+
+    async function deliverGeneratedPdfBlob(pdfDoc, fileName, preferShare = false) {
+       const safeName = fileName.endsWith('.pdf') ? fileName : `${fileName}.pdf`;
+       const blob = pdfDoc.output('blob');
+       if (preferShare && canMobileSharePdfFiles()) {
+          try {
+             const file = new File([blob], safeName, { type: 'application/pdf' });
+             await navigator.share({
+                files: [file],
+                title: safeName.replace(/\.pdf$/i, '')
+             });
+             return;
+          } catch (err) {
+             if (err && err.name === 'AbortError') return;
+          }
+       }
+       const url = URL.createObjectURL(blob);
+       const a = document.createElement('a');
+       a.href = url;
+       a.download = safeName;
+       a.style.display = 'none';
+       document.body.appendChild(a);
+       a.click();
        setTimeout(() => {
-          window.print();
-       }, 150);
+          document.body.removeChild(a);
+          URL.revokeObjectURL(url);
+       }, 4000);
+    }
+
+    async function exportPendingFormsAsPdf(preferShare = false) {
+       if (!Array.isArray(pendingPrintAssessments) || pendingPrintAssessments.length === 0) return;
+       if (typeof html2canvas === 'undefined' || !window.jspdf || !window.jspdf.jsPDF) {
+          showToast('جاري التحويل إلى الطباعة المباشرة...', 'info');
+          triggerBatchFormsPrint();
+          return;
+       }
+
+       loading(true);
+       let offscreenHost = null;
+       try {
+          const logoData = await resolveLogosForPdfGeneration();
+          if (document.fonts && document.fonts.ready) {
+             await document.fonts.ready;
+          }
+
+          offscreenHost = document.createElement('div');
+          offscreenHost.setAttribute('dir', 'rtl');
+          offscreenHost.style.cssText = 'position:fixed; left:-10000px; top:0; width:794px; background:#ffffff; z-index:-1; pointer-events:none;';
+          offscreenHost.innerHTML = buildIndividualPrintCardsHtml(pendingPrintAssessments, false, logoData);
+          document.body.appendChild(offscreenHost);
+
+          await waitImagesInsideElement(offscreenHost);
+
+          const cards = Array.from(offscreenHost.querySelectorAll('.indiv-print-card'));
+          const { jsPDF } = window.jspdf;
+          const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+          const pageW = 210;
+          const pageH = 297;
+          const marginX = 8;
+          const marginY = 8;
+          const printableW = pageW - marginX * 2;
+          const printableH = pageH - marginY * 2;
+
+          for (let i = 0; i < cards.length; i++) {
+             const card = cards[i];
+             card.style.width = '794px';
+             card.style.maxWidth = '794px';
+             card.style.padding = '12px 16px';
+             card.style.background = '#ffffff';
+             card.style.boxSizing = 'border-box';
+
+             const canvas = await html2canvas(card, {
+                scale: 2,
+                useCORS: true,
+                allowTaint: false,
+                backgroundColor: '#ffffff',
+                width: 794,
+                windowWidth: 1024,
+                logging: false
+             });
+
+             if (i > 0) pdf.addPage();
+             const imgData = canvas.toDataURL('image/jpeg', 0.94);
+             const ratio = canvas.height / canvas.width;
+             let drawW = printableW;
+             let drawH = drawW * ratio;
+
+             if (drawH > printableH) {
+                drawH = printableH;
+                drawW = drawH / ratio;
+             }
+             const offsetX = marginX + (printableW - drawW) / 2;
+             pdf.addImage(imgData, 'JPEG', offsetX, marginY, drawW, drawH, undefined, 'FAST');
+          }
+
+          const first = pendingPrintAssessments[0];
+          const baseFileName = pendingPrintAssessments.length === 1
+             ? `تقييم_${first.name || 'موظف'}_${String(first.date || '').slice(0, 10)}`
+             : `تقييمات_الكفاءة_${pendingPrintAssessments.length}_استمارات`;
+
+          loading(false);
+          await deliverGeneratedPdfBlob(pdf, sanitizePdfFileName(baseFileName) + '.pdf', preferShare);
+          showToast('تم تجهيز ملف PDF بنجاح بنفس تنسيق الطباعة.', 'success');
+       } catch (err) {
+          loading(false);
+          console.error('PDF export error:', err);
+          showToast('تعذر إنشاء ملف PDF، يمكنك استخدام زر «طباعة الآن».', 'error');
+       } finally {
+          if (offscreenHost && offscreenHost.parentNode) {
+             offscreenHost.parentNode.removeChild(offscreenHost);
+          }
+       }
+    }
+
+    async function exportIndividualsTableAsPdf(selectedOnly = false) {
+       const rows = selectedOnly
+          ? allIndividualsData.filter(r => selectedIndividualKeys.has(r.sessionKey))
+          : filteredIndividualsData;
+       if (!Array.isArray(rows) || rows.length === 0) {
+          showToast(selectedOnly ? 'يرجى تحديد تقييم واحد على الأقل.' : 'لا توجد بيانات لتصديرها.', 'warning');
+          return;
+       }
+       if (typeof html2canvas === 'undefined' || !window.jspdf || !window.jspdf.jsPDF) {
+          if (selectedOnly) printSelectedIndividualsTable();
+          else printAllIndividualsTable();
+          return;
+       }
+
+       loading(true);
+       let offscreenHost = null;
+       try {
+          const logoData = await resolveLogosForPdfGeneration();
+          if (document.fonts && document.fonts.ready) {
+             await document.fonts.ready;
+          }
+
+          const hospitalName = escapeHtml(config.hospital_name || (activeCenter ? activeCenter.name : 'Competency Assessment - تقييمات الكفاءة'));
+          const printTitle = escapeHtml(el('indiv-print-title')?.innerText || 'جميع التقييمات');
+
+          const rowsHtml = rows.map(row => {
+             const rawDate = String(row.date || '').trim();
+             const dt = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? new Date(rawDate + 'T00:00:00') : new Date(rawDate);
+             const dateStr = isNaN(dt.getTime()) ? escapeHtml(rawDate || '---') : dt.toLocaleDateString('ar-EG');
+             let reevalStr = '---';
+             if (row.reevaluationDate) {
+                const rdt = new Date(row.reevaluationDate + 'T00:00:00');
+                reevalStr = isNaN(rdt.getTime()) ? escapeHtml(row.reevaluationDate) : rdt.toLocaleDateString('ar-EG');
+             }
+             const pointsText = (row.yesCount !== undefined && row.totalQuestions !== undefined)
+                ? `${row.yesCount} / ${row.totalQuestions}`
+                : '';
+             return `
+                <tr>
+                   <td style="border:1px solid #94a3b8;padding:6px 8px;text-align:center;white-space:nowrap;">${dateStr}</td>
+                   <td style="border:1px solid #94a3b8;padding:6px 8px;font-weight:700;color:#0f172a;">${escapeHtml(row.name || '---')}</td>
+                   <td style="border:1px solid #94a3b8;padding:6px 8px;color:#334155;">${escapeHtml(row.jobId || '---')}</td>
+                   <td style="border:1px solid #94a3b8;padding:6px 8px;color:#0f172a;">${escapeHtml(row.indicator || '---')}</td>
+                   <td style="border:1px solid #94a3b8;padding:6px 8px;text-align:center;font-weight:700;white-space:nowrap;">${row.score}% ${pointsText ? `<span style="font-weight:500;color:#475569;font-size:10px;">(${pointsText})</span>` : ''}</td>
+                   <td style="border:1px solid #94a3b8;padding:6px 8px;text-align:center;white-space:nowrap;">${reevalStr}</td>
+                </tr>
+             `;
+          }).join('');
+
+          offscreenHost = document.createElement('div');
+          offscreenHost.setAttribute('dir', 'rtl');
+          offscreenHost.style.cssText = 'position:fixed; left:-10000px; top:0; width:794px; background:#ffffff; padding:18px 20px; box-sizing:border-box; z-index:-1; pointer-events:none; font-family:"IBM Plex Sans Arabic",sans-serif;';
+          offscreenHost.innerHTML = `
+             <div style="border-bottom:2px solid #1e293b;padding-bottom:10px;margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;">
+                <div style="width:84px;display:flex;align-items:center;justify-content:flex-start;">
+                   ${logoData.right ? `<img src="${escapeHtml(logoData.right)}" style="max-height:56px;max-width:80px;object-fit:contain;">` : ''}
+                </div>
+                <div style="flex:1;text-align:center;">
+                   <h1 style="font-size:18px;font-weight:800;color:#0f172a;margin:0;">${hospitalName}</h1>
+                   <p style="font-size:12px;color:#475569;margin:2px 0 0;">Competency Assessment - تقييمات الكفاءة (التقييمات الفردية)</p>
+                   <p style="font-size:12px;font-weight:700;color:#0f766e;margin:3px 0 0;">${printTitle}</p>
+                </div>
+                <div style="width:84px;display:flex;align-items:center;justify-content:flex-end;">
+                   ${logoData.left ? `<img src="${escapeHtml(logoData.left)}" style="max-height:56px;max-width:80px;object-fit:contain;">` : ''}
+                </div>
+             </div>
+             <table style="width:100%;border-collapse:collapse;font-size:11px;text-align:right;">
+                <thead>
+                   <tr style="background:#f1f5f9;color:#0f172a;font-weight:800;">
+                      <th style="border:1px solid #64748b;padding:7px 8px;text-align:center;">التاريخ</th>
+                      <th style="border:1px solid #64748b;padding:7px 8px;">الاسم</th>
+                      <th style="border:1px solid #64748b;padding:7px 8px;">الوظيفة</th>
+                      <th style="border:1px solid #64748b;padding:7px 8px;">المؤشر</th>
+                      <th style="border:1px solid #64748b;padding:7px 8px;text-align:center;">النقاط والنسبة</th>
+                      <th style="border:1px solid #64748b;padding:7px 8px;text-align:center;">موعد إعادة التقييم</th>
+                   </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+             </table>
+          `;
+          document.body.appendChild(offscreenHost);
+          await waitImagesInsideElement(offscreenHost);
+
+          const canvas = await html2canvas(offscreenHost, {
+             scale: 2,
+             useCORS: true,
+             allowTaint: false,
+             backgroundColor: '#ffffff',
+             width: 794,
+             windowWidth: 1024,
+             logging: false
+          });
+
+          const { jsPDF } = window.jspdf;
+          const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+          const marginX = 8;
+          const marginY = 8;
+          const printableW = 210 - marginX * 2;
+          const printableH = 297 - marginY * 2;
+          const pxPerMm = canvas.width / printableW;
+          const slicePxH = Math.floor(printableH * pxPerMm);
+
+          let renderedY = 0;
+          let pageIdx = 0;
+          while (renderedY < canvas.height) {
+             const curH = Math.min(slicePxH, canvas.height - renderedY);
+             const pageCanvas = document.createElement('canvas');
+             pageCanvas.width = canvas.width;
+             pageCanvas.height = curH;
+             const pCtx = pageCanvas.getContext('2d');
+             pCtx.fillStyle = '#ffffff';
+             pCtx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+             pCtx.drawImage(canvas, 0, renderedY, canvas.width, curH, 0, 0, canvas.width, curH);
+
+             if (pageIdx > 0) pdf.addPage();
+             const drawH = curH / pxPerMm;
+             pdf.addImage(pageCanvas.toDataURL('image/jpeg', 0.94), 'JPEG', marginX, marginY, printableW, drawH, undefined, 'FAST');
+             renderedY += curH;
+             pageIdx++;
+          }
+
+          loading(false);
+          const fName = selectedOnly ? `جدول_التقييمات_المحددة_${rows.length}.pdf` : `جدول_التقييمات_الفردية.pdf`;
+          await deliverGeneratedPdfBlob(pdf, sanitizePdfFileName(fName), canMobileSharePdfFiles());
+          showToast('تم تجهيز ملف PDF للجدول بنجاح.', 'success');
+       } catch (err) {
+          loading(false);
+          console.error('Table PDF export error:', err);
+          showToast('تعذر إنشاء ملف PDF للجدول، يمكنك استخدام زر «طباعة الجدول».', 'error');
+       } finally {
+          if (offscreenHost && offscreenHost.parentNode) {
+             offscreenHost.parentNode.removeChild(offscreenHost);
+          }
+       }
     }
 
     function printIndividualFormsBySessionIds(sessionsIdsList) {
@@ -6291,17 +6688,18 @@
        container.innerHTML = buildIndividualPrintCardsHtml(assessments, false);
     }
 
-    function buildIndividualPrintCardsHtml(assessments, isPreviewMode) {
+    function buildIndividualPrintCardsHtml(assessments, isPreviewMode, logoOverrides = null) {
        const hospitalName = escapeHtml(config.hospital_name || (activeCenter ? activeCenter.name : 'Competency Assessment - تقييمات الكفاءة'));
-       const rightLogo = sanitizeClientLogoUrl(config.logo_right_url);
-       const leftLogo = sanitizeClientLogoUrl(config.logo_left_url);
+       const rightLogoSource = logoOverrides ? logoOverrides.right : config.logo_right_url;
+       const leftLogoSource = logoOverrides ? logoOverrides.left : config.logo_left_url;
        const cardWrapperClass = isPreviewMode
-          ? 'bg-white shadow-lg border border-slate-300 rounded-md p-6 md:p-8 max-w-[820px] mx-auto text-slate-800'
+          ? 'bg-white shadow-lg border border-slate-300 rounded-md p-6 md:p-8 min-w-[680px] max-w-[820px] mx-auto text-slate-800'
           : 'indiv-print-card';
 
        return assessments.map((ass) => {
-          const dt = new Date(ass.date);
-          const dateStr = isNaN(dt.getTime()) ? escapeHtml(ass.date || '---') : dt.toLocaleDateString('ar-EG');
+          const rawAssDate = String(ass.date || '').trim();
+          const dt = /^\d{4}-\d{2}-\d{2}$/.test(rawAssDate) ? new Date(rawAssDate + 'T00:00:00') : new Date(rawAssDate);
+          const dateStr = isNaN(dt.getTime()) ? escapeHtml(rawAssDate || '---') : dt.toLocaleDateString('ar-EG');
           let reevalStr = '---';
           if (ass.reevaluationDate) {
              const rdt = new Date(ass.reevaluationDate + 'T00:00:00');
@@ -6349,14 +6747,14 @@
                 <!-- Top Center Header with Right & Left Custom Logos -->
                 <div class="print-header border-b-2 border-slate-800 pb-3 mb-4 flex items-center justify-between gap-4">
                    <div class="w-24 flex items-center justify-start">
-                      ${buildPrintableLogoImgHtml(config.logo_right_url, 'الشعار الأيمن', 'center-custom-logo max-h-16 max-w-[90px] object-contain')}
+                      ${buildPrintableLogoImgHtml(rightLogoSource, 'الشعار الأيمن', 'center-custom-logo max-h-16 max-w-[90px] object-contain')}
                    </div>
                    <div class="flex-1 text-center">
                       <h1 class="text-lg font-black text-slate-900">${hospitalName}</h1>
                       <p class="text-xs text-slate-600 font-semibold mt-0.5">Competency Assessment - تقييمات الكفاءة</p>
                    </div>
                    <div class="w-24 flex items-center justify-end">
-                      ${buildPrintableLogoImgHtml(config.logo_left_url, 'الشعار الأيسر', 'center-custom-logo max-h-16 max-w-[90px] object-contain')}
+                      ${buildPrintableLogoImgHtml(leftLogoSource, 'الشعار الأيسر', 'center-custom-logo max-h-16 max-w-[90px] object-contain')}
                    </div>
                 </div>
 
@@ -6368,7 +6766,7 @@
                          <strong class="text-slate-950 text-sm font-black">${escapeHtml(ass.indicator || '---')}</strong>
                       </div>
                    </div>
-                   <div class="grid grid-cols-3 divide-x divide-x-reverse divide-slate-300 bg-white">
+                   <div class="indiv-meta-grid grid grid-cols-3 divide-x divide-x-reverse divide-slate-300 bg-white">
                       <div class="px-3 py-2">
                          <span class="font-bold text-slate-600 ml-1.5">اسم الموظف:</span>
                          <strong class="text-slate-950">${escapeHtml(ass.name || '---')}</strong>
@@ -6401,7 +6799,7 @@
                 <!-- 3. أسفل الجدول: النتيجة النهائية -> النسبة -> التوصيات -> موعد إعادة التقييم -> التوقيعات -> ملاحظة الحفظ -->
                 <div class="indiv-print-bottom space-y-3">
                    <div class="border border-slate-400 rounded-lg overflow-hidden text-xs">
-                      <div class="grid grid-cols-2 divide-x divide-x-reverse divide-slate-300 border-b border-slate-300 bg-slate-50">
+                      <div class="indiv-two-col grid grid-cols-2 divide-x divide-x-reverse divide-slate-300 border-b border-slate-300 bg-slate-50">
                          <div class="px-3 py-2.5 flex items-center justify-between gap-2">
                             <span class="font-bold text-slate-700">النتيجة النهائية:</span>
                             <strong class="text-slate-950 font-black tabular-nums">${ass.earnedPoints} / ${ass.maxPoints} نقطة</strong>
@@ -6422,7 +6820,7 @@
                    </div>
 
                    <!-- توقيع الموظف وتوقيع المقيم -->
-                   <div class="grid grid-cols-2 gap-6 pt-3">
+                   <div class="indiv-two-col grid grid-cols-2 gap-6 pt-3">
                       <div class="border border-slate-400 rounded-lg p-3 text-center bg-white">
                          <div class="text-xs font-bold text-slate-800 mb-1">توقيع الموظف</div>
                          <div class="text-[11px] text-slate-500 mb-6">${escapeHtml(ass.name || '')}</div>
@@ -8641,6 +9039,11 @@
              loading(false);
              config = newConf;
              activeCenter.name = newHospitalName;
+             if (typeof cachedCenterLogoDataUrls !== 'undefined') {
+                cachedCenterLogoDataUrls.key = '';
+                cachedCenterLogoDataUrls.right = '';
+                cachedCenterLogoDataUrls.left = '';
+             }
              updateCenterNameBindings(newHospitalName);
              updateHeaderLogos(newConf.logo_right_url, newConf.logo_left_url);
              fillDropdowns();
@@ -8671,7 +9074,7 @@
 
      if (typeof google === 'undefined') {
        const READ_ONLY_ACTIONS = new Set([
-         'listCenters', 'getAppSettings', 'getSessionStatus', 'getEvaluatedEmployeesForMonth', 'fetchIndividualAssessments',
+         'listCenters', 'getAppSettings', 'getCenterLogosDataUrls', 'getSessionStatus', 'getEvaluatedEmployeesForMonth', 'fetchIndividualAssessments',
          'fetchIndividualAssessmentDetails', 'fetchMultipleIndividualAssessments',
          'fetchKpiReport', 'fetchReportsSummary', 'fetchSelectedReports',
          'fetchAllResultsForExcel', 'fetchIndicatorRecordsForEdit', 'getDashboardData',
