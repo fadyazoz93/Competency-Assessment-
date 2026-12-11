@@ -1186,6 +1186,16 @@
              </div>
 
              <div>
+                <div class="flex items-center justify-between mb-1.5">
+                   <label class="block text-xs font-bold text-slate-700">
+                      <i class="fas fa-calendar-check text-[#0D9488] ml-1"></i>أيام التقييم الخاصة بالمركز
+                   </label>
+                   <span class="text-[11px] text-slate-400">تُحفظ مع اسم المركز</span>
+                </div>
+                <div id="add-center-days-picker" class="grid grid-cols-4 sm:grid-cols-7 gap-1.5"></div>
+             </div>
+
+             <div>
                 <label class="block text-xs font-bold text-slate-700 mb-2">تهيئة الإعدادات والمؤشرات الأولية:</label>
                 <div class="space-y-2 text-xs">
                    <label class="flex items-start gap-2.5 p-3 rounded-xl border border-[#E2E8F0] hover:bg-[#F8FAFC] cursor-pointer">
@@ -7363,13 +7373,107 @@
        if (badge) badge.innerText = centersList.length;
     }
 
+    const CENTER_WEEKDAYS = [
+       { key: 'sat', label: 'السبت' },
+       { key: 'sun', label: 'الأحد' },
+       { key: 'mon', label: 'الاثنين' },
+       { key: 'tue', label: 'الثلاثاء' },
+       { key: 'wed', label: 'الأربعاء' },
+       { key: 'thu', label: 'الخميس' },
+       { key: 'fri', label: 'الجمعة' }
+    ];
+    let editingCenterDaysId = null;
+    let editingCenterDaysDraft = [];
+    let newCenterSelectedDays = [];
+
+    function normalizeClientEvaluationDays(days) {
+       const allowed = new Set(CENTER_WEEKDAYS.map(d => d.key));
+       const picked = new Set((Array.isArray(days) ? days : []).map(d => String(d || '').trim().toLowerCase()).filter(d => allowed.has(d)));
+       return CENTER_WEEKDAYS.map(d => d.key).filter(k => picked.has(k));
+    }
+
+    function getEvaluationDayLabel(key) {
+       const found = CENTER_WEEKDAYS.find(d => d.key === key);
+       return found ? found.label : '';
+    }
+
+    function renderAddCenterDaysPicker() {
+       const container = el('add-center-days-picker');
+       if (!container) return;
+       const selectedSet = new Set(newCenterSelectedDays);
+       container.innerHTML = '';
+       CENTER_WEEKDAYS.forEach(d => {
+          const isSelected = selectedSet.has(d.key);
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.textContent = d.label;
+          btn.className = isSelected
+             ? 'py-1.5 px-2 rounded-lg text-[11px] font-bold bg-[#0D9488] text-white border border-[#0D9488] shadow-xs transition'
+             : 'py-1.5 px-2 rounded-lg text-[11px] font-semibold bg-[#F8FAFC] text-slate-600 border border-[#CBD5E1] hover:border-[#0D9488] hover:text-[#0D9488] transition';
+          btn.addEventListener('click', () => {
+             if (selectedSet.has(d.key)) {
+                newCenterSelectedDays = newCenterSelectedDays.filter(k => k !== d.key);
+             } else {
+                newCenterSelectedDays = normalizeClientEvaluationDays([...newCenterSelectedDays, d.key]);
+             }
+             renderAddCenterDaysPicker();
+          });
+          container.appendChild(btn);
+       });
+    }
+
+    function startEditCenterDays(centerId) {
+       const c = centersList.find(x => x.id === centerId);
+       if (!c) return;
+       editingCenterDaysId = c.id;
+       editingCenterDaysDraft = normalizeClientEvaluationDays(c.evaluationDays);
+       renderCentersGrid(el('center-login-input') ? el('center-login-input').value : '');
+    }
+
+    function cancelEditCenterDays() {
+       editingCenterDaysId = null;
+       editingCenterDaysDraft = [];
+       renderCentersGrid(el('center-login-input') ? el('center-login-input').value : '');
+    }
+
+    function saveCenterDaysInline(centerId) {
+       const c = centersList.find(x => x.id === centerId);
+       if (!c) return;
+       const cleanedDays = normalizeClientEvaluationDays(editingCenterDaysDraft);
+       loading(true);
+       google.script.run
+          .withSuccessHandler(res => {
+             loading(false);
+             const savedDays = res && res.center && Array.isArray(res.center.evaluationDays)
+                ? normalizeClientEvaluationDays(res.center.evaluationDays)
+                : cleanedDays;
+             c.evaluationDays = savedDays;
+             if (activeCenter && activeCenter.id === c.id) {
+                activeCenter.evaluationDays = savedDays;
+             }
+             editingCenterDaysId = null;
+             editingCenterDaysDraft = [];
+             renderCentersGrid(el('center-login-input') ? el('center-login-input').value : '');
+             showToast(`تم حفظ أيام التقييم لمركز "${c.name}" بنجاح.`, 'success');
+          })
+          .withFailureHandler(err => {
+             loading(false);
+             showToast('تعذر حفظ أيام التقييم: ' + err, 'error');
+          })
+          .updateCenterDetails(c.id, { evaluationDays: cleanedDays });
+    }
+
     function renderCentersGrid(filterQuery = '') {
        const grid = el('centers-grid');
        if (!grid) return;
 
        const q = String(filterQuery || '').trim().toLowerCase();
        const filtered = q
-          ? centersList.filter(c => String(c.name || '').toLowerCase().includes(q))
+          ? centersList.filter(c => {
+               const nameMatch = String(c.name || '').toLowerCase().includes(q);
+               const daysLabels = normalizeClientEvaluationDays(c.evaluationDays).map(getEvaluationDayLabel).join(' ').toLowerCase();
+               return nameMatch || daysLabels.includes(q);
+            })
           : centersList;
 
        if (centersList.length === 0) {
@@ -7405,9 +7509,32 @@
        grid.innerHTML = '';
        filtered.forEach((c, idx) => {
           const isCurrent = activeCenter && activeCenter.id === c.id;
+          const isEditingDays = editingCenterDaysId === c.id;
+          const savedDays = normalizeClientEvaluationDays(c.evaluationDays);
           const card = document.createElement('div');
           card.style.animationDelay = `${Math.min(idx * 55, 360)}ms`;
           card.className = `bento-card center-portal-card p-5 flex flex-col justify-between gap-4 ${isCurrent ? 'ring-2 ring-[#14B8A6] border-[#0D9488]' : ''}`;
+
+          const daysViewHtml = savedDays.length > 0
+             ? `<div class="flex flex-wrap gap-1.5">${savedDays.map(k => `<span class="inline-flex items-center px-2 py-0.5 rounded-lg text-[11px] font-bold bg-[#0D9488]/10 text-[#0F766E] border border-[#0D9488]/25">${escapeHtml(getEvaluationDayLabel(k))}</span>`).join('')}</div>`
+             : `<p class="text-[11px] text-slate-400 font-medium">لم يتم تحديد أيام التقييم بعد</p>`;
+
+          const draftSet = new Set(editingCenterDaysDraft);
+          const daysEditorHtml = `
+             <div class="space-y-2.5">
+                <div class="grid grid-cols-4 gap-1.5" data-role="days-toggle-grid">
+                   ${CENTER_WEEKDAYS.map(d => {
+                      const active = draftSet.has(d.key);
+                      return `<button type="button" data-day-key="${d.key}" class="py-1.5 px-1.5 rounded-lg text-[11px] font-bold border transition ${active ? 'bg-[#0D9488] text-white border-[#0D9488]' : 'bg-white text-slate-600 border-[#CBD5E1] hover:border-[#0D9488] hover:text-[#0D9488]'}">${escapeHtml(d.label)}</button>`;
+                   }).join('')}
+                </div>
+                <div class="flex items-center justify-end gap-1.5 pt-1">
+                   <button type="button" data-action="cancel-days" class="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 text-slate-600 hover:bg-slate-200 transition">إلغاء</button>
+                   <button type="button" data-action="save-days" class="px-3 py-1 rounded-lg text-[11px] font-bold bg-[#0D9488] text-white hover:bg-[#0F766E] transition flex items-center gap-1"><i class="fas fa-check text-[10px]"></i> حفظ الأيام</button>
+                </div>
+             </div>
+          `;
+
           card.innerHTML = `
              <div class="flex items-start justify-between gap-3">
                 <div class="flex items-start gap-3 min-w-0">
@@ -7419,6 +7546,22 @@
                       ${isCurrent ? '<span class="inline-block mt-1 text-[11px] font-bold text-[#0D9488]">المركز النشط حالياً</span>' : ''}
                    </div>
                 </div>
+             </div>
+
+             <div class="bg-[#F8FAFC] p-3 rounded-xl border ${isEditingDays ? 'border-[#0D9488] bg-teal-50/30' : 'border-[#E2E8F0]'} space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                   <span class="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                      <i class="fas fa-calendar-check text-[#0D9488]"></i>
+                      <span>أيام التقييم</span>
+                   </span>
+                   ${!isEditingDays ? `
+                      <button type="button" data-action="edit-days" class="text-[11px] font-bold text-[#0D9488] hover:text-[#0F766E] inline-flex items-center gap-1 px-2 py-0.5 rounded-lg hover:bg-[#0D9488]/10 transition">
+                         <i class="fas fa-pen text-[10px]"></i>
+                         <span>${savedDays.length > 0 ? 'تعديل' : 'تحديد'}</span>
+                      </button>
+                   ` : '<span class="text-[10px] font-bold text-[#0D9488]">اختر الأيام ثم احفظ</span>'}
+                </div>
+                ${isEditingDays ? daysEditorHtml : daysViewHtml}
              </div>
 
              <div class="grid grid-cols-3 gap-2 text-center bg-[#F8FAFC] p-2.5 rounded-xl border border-[#E2E8F0]">
@@ -7448,6 +7591,27 @@
                 </button>
              </div>
           `;
+
+          if (isEditingDays) {
+             card.querySelectorAll('[data-day-key]').forEach(btn => {
+                btn.addEventListener('click', () => {
+                   const dk = btn.getAttribute('data-day-key');
+                   const isNowActive = !editingCenterDaysDraft.includes(dk);
+                   if (isNowActive) {
+                      editingCenterDaysDraft = normalizeClientEvaluationDays([...editingCenterDaysDraft, dk]);
+                      btn.className = 'py-1.5 px-1.5 rounded-lg text-[11px] font-bold border transition bg-[#0D9488] text-white border-[#0D9488]';
+                   } else {
+                      editingCenterDaysDraft = editingCenterDaysDraft.filter(x => x !== dk);
+                      btn.className = 'py-1.5 px-1.5 rounded-lg text-[11px] font-bold border transition bg-white text-slate-600 border-[#CBD5E1] hover:border-[#0D9488] hover:text-[#0D9488]';
+                   }
+                });
+             });
+             card.querySelector('[data-action="cancel-days"]').addEventListener('click', () => cancelEditCenterDays());
+             card.querySelector('[data-action="save-days"]').addEventListener('click', () => saveCenterDaysInline(c.id));
+          } else {
+             card.querySelector('[data-action="edit-days"]').addEventListener('click', () => startEditCenterDays(c.id));
+          }
+
           card.querySelector('[data-action="enter"]').addEventListener('click', () => enterCenter(c));
           card.querySelector('[data-action="import"]').addEventListener('click', () => openTursoImportModal(c.id));
           card.querySelector('[data-action="delete"]').addEventListener('click', () => openDeleteCenterModal(c.id));
@@ -7498,7 +7662,13 @@
           resetClientCenterState();
        }
 
-       activeCenter = { id: center.id, name: center.name };
+       editingCenterDaysId = null;
+       editingCenterDaysDraft = [];
+       activeCenter = {
+          id: center.id,
+          name: center.name,
+          evaluationDays: normalizeClientEvaluationDays(center.evaluationDays)
+       };
        try {
           localStorage.setItem('KPI_LAST_CENTER_ID', center.id);
        } catch (e) {}
@@ -7513,6 +7683,8 @@
     // --- Add Center Modal ---
     function openAddCenterModal(prefillName = '') {
        el('new-center-name').value = String(prefillName || '').trim();
+       newCenterSelectedDays = [];
+       renderAddCenterDaysPicker();
        hide('add-center-error');
        const starterRadio = document.querySelector('input[name="new-center-template"][value="starter"]');
        if (starterRadio) starterRadio.checked = true;
@@ -7549,6 +7721,7 @@
        const checked = document.querySelector('input[name="new-center-template"]:checked');
        const templateMode = checked ? checked.value : 'starter';
        const copyFromCenterId = templateMode === 'copy' ? el('copy-from-center-select').value : undefined;
+       const evaluationDays = normalizeClientEvaluationDays(newCenterSelectedDays);
 
        loading(true);
        google.script.run
@@ -7569,7 +7742,7 @@
              errBox.innerText = String(err || 'تعذر إنشاء المركز.');
              show('add-center-error');
           })
-          .createCenter(name, { templateMode, copyFromCenterId });
+          .createCenter(name, { templateMode, copyFromCenterId, evaluationDays });
     }
 
     // --- Delete Center Modal (Cascade Delete) ---
@@ -9058,19 +9231,7 @@
      }
      
      // --- Backend API Integration ---
-     let API_URL = "/api";
-     let SHEET_ID = "turso";
-     
-     if (API_URL.startsWith("%VITE") || API_URL === "") {
-         API_URL = window?.env?.VITE_API_URL || window?.env?.REACT_APP_API_URL || localStorage.getItem('KPI_API_URL') || "/api";
-     }
-     if (SHEET_ID.startsWith("%VITE") || SHEET_ID === "") {
-         SHEET_ID = window?.env?.VITE_SHEET_ID || window?.env?.REACT_APP_SHEET_ID || localStorage.getItem('KPI_SHEET_ID') || "turso";
-     }
-
-     if (API_URL && !API_URL.startsWith('http') && !API_URL.startsWith('/')) {
-         API_URL = 'https://' + API_URL;
-     }
+     const API_URL = "/api";
 
      if (typeof google === 'undefined') {
        const READ_ONLY_ACTIONS = new Set([
@@ -9093,17 +9254,13 @@
               const requestBody = JSON.stringify({
                  action: actionName,
                  args: args,
-                 centerId: activeCenter ? activeCenter.id : null,
-                 sheetId: SHEET_ID
+                 centerId: activeCenter ? activeCenter.id : null
               });
 
               let lastError = null;
               for (let attempt = 1; attempt <= maxAttempts; attempt++) {
                  try {
-                    if (!API_URL) {
-                        throw new Error("يرجى إعداد وتوفير VITE_API_URL أولاً.");
-                    }
-                    const reqUrl = API_URL + (API_URL.includes('?') ? '&' : '?') + '_t=' + Date.now();
+                    const reqUrl = API_URL + '?_t=' + Date.now();
                     const response = await fetch(reqUrl, {
                        method: 'POST',
                        credentials: 'same-origin',

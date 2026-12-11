@@ -304,9 +304,15 @@ async function ensureInitialized(retryCount = 0): Promise<void> {
       CREATE TABLE IF NOT EXISTS centers (
         id TEXT PRIMARY KEY,
         name TEXT NOT NULL UNIQUE,
+        evaluation_days TEXT DEFAULT '[]',
         created_at TEXT NOT NULL
       );
     `);
+    try {
+      await db.execute("ALTER TABLE centers ADD COLUMN evaluation_days TEXT DEFAULT '[]'");
+    } catch {
+      // Column already exists
+    }
 
     // 2. جدول إعدادات كل مركز (معزول تماماً بـ center_id)
     await db.execute(`
@@ -1044,10 +1050,52 @@ async function removeQuestionFromExistingSessions(
   return delRes.rowsAffected || 0;
 }
 
+const VALID_EVALUATION_DAYS = ["sat", "sun", "mon", "tue", "wed", "thu", "fri"] as const;
+const EVALUATION_DAY_ALIASES: Record<string, string> = {
+  sat: "sat", saturday: "sat", "السبت": "sat", "سبت": "sat",
+  sun: "sun", sunday: "sun", "الأحد": "sun", "الاحد": "sun", "أحد": "sun", "احد": "sun",
+  mon: "mon", monday: "mon", "الاثنين": "mon", "الإثنين": "mon", "اثنين": "mon", "إثنين": "mon",
+  tue: "tue", tuesday: "tue", "الثلاثاء": "tue", "ثلاثاء": "tue",
+  wed: "wed", wednesday: "wed", "الأربعاء": "wed", "الاربعاء": "wed", "أربعاء": "wed", "اربعاء": "wed",
+  thu: "thu", thursday: "thu", "الخميس": "thu", "خميس": "thu",
+  fri: "fri", friday: "fri", "الجمعة": "fri", "جمعة": "fri",
+};
+
+function normalizeEvaluationDays(raw: any): string[] {
+  let list: any[] = [];
+  if (Array.isArray(raw)) {
+    list = raw;
+  } else if (typeof raw === "string") {
+    const trimmed = raw.trim();
+    if (!trimmed) return [];
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (Array.isArray(parsed)) list = parsed;
+      else list = trimmed.split(/[،,]/);
+    } catch {
+      list = trimmed.split(/[،,]/);
+    }
+  } else {
+    return [];
+  }
+
+  const picked = new Set<string>();
+  for (const item of list) {
+    const key = String(item || "").trim().toLowerCase();
+    const canonical = EVALUATION_DAY_ALIASES[key];
+    if (canonical) picked.add(canonical);
+  }
+  return VALID_EVALUATION_DAYS.filter((d) => picked.has(d));
+}
+
+function parseEvaluationDays(raw: any): string[] {
+  return normalizeEvaluationDays(raw);
+}
+
 // Helper: قائمة المراكز مع الإحصائيات السريعة
 async function listCentersWithStats() {
   const centersRes = await db.execute(
-    "SELECT id, name, created_at FROM centers ORDER BY created_at ASC LIMIT 200"
+    "SELECT id, name, evaluation_days, created_at FROM centers ORDER BY created_at ASC LIMIT 200"
   );
   const statsRes = await db.execute(`
     SELECT
@@ -1076,6 +1124,7 @@ async function listCentersWithStats() {
     return {
       id: cid,
       name: String(c.name),
+      evaluationDays: parseEvaluationDays(c.evaluation_days),
       createdAt: String(c.created_at || ""),
       recordsCount: st.recordsCount,
       sessionsCount: st.sessionsCount,
@@ -1087,7 +1136,7 @@ async function listCentersWithStats() {
 // Helper: إنشاء مركز جديد
 async function createCenterInternal(
   nameRaw: string,
-  options?: { templateMode?: "starter" | "empty" | "copy"; copyFromCenterId?: string }
+  options?: { templateMode?: "starter" | "empty" | "copy"; copyFromCenterId?: string; evaluationDays?: string[] }
 ) {
   const name = String(nameRaw || "").trim();
   if (!name) {
@@ -1106,12 +1155,13 @@ async function createCenterInternal(
     throw new Error(`يوجد مركز مسجل بالفعل باسم "${name}". يرجى اختيار اسم مختلف أو الدخول إليه مباشرة.`);
   }
 
+  const evaluationDays = normalizeEvaluationDays(options?.evaluationDays);
   const newId = `ctr_${Date.now()}_${crypto.randomBytes(3).toString("hex")}`;
   const nowIso = new Date().toISOString();
 
   await db.execute({
-    sql: "INSERT INTO centers (id, name, created_at) VALUES (?, ?, ?)",
-    args: [newId, name, nowIso],
+    sql: "INSERT INTO centers (id, name, evaluation_days, created_at) VALUES (?, ?, ?, ?)",
+    args: [newId, name, JSON.stringify(evaluationDays), nowIso],
   });
 
   const mode = options?.templateMode || "starter";
@@ -1143,6 +1193,7 @@ async function createCenterInternal(
   return {
     id: newId,
     name,
+    evaluationDays,
     createdAt: nowIso,
     recordsCount: 0,
     sessionsCount: 0,
@@ -1675,6 +1726,68 @@ export default async function handler(req: any, res: any) {
         );
         updateCachedSettingsInMemory(center.id, { hospital_name: newName });
         result = { success: true, center: { id: center.id, name: newName } };
+        break;
+      }
+
+      case "updateCenterDetails": {
+        const [targetId, payload] = args;
+        const center = await requireValidCenter(targetId);
+        const safePayload = payload && typeof payload === "object" ? payload : {};
+        const evaluationDays = normalizeEvaluationDays(safePayload.evaluationDays);
+        const evaluationDaysJson = JSON.stringify(evaluationDays);
+
+        let finalName = center.name;
+        const hasNameUpdate = typeof safePayload.name === "string";
+        if (hasNameUpdate) {
+          const trimmedName = safePayload.name.trim();
+          if (!trimmedName) {
+            throw new Error("يرجى إدخال اسم المركز.");
+          }
+          if (trimmedName.length > 140) {
+            throw new Error("اسم المركز طويل جداً (الحد الأقصى 140 حرفاً).");
+          }
+          if (trimmedName.toLowerCase() !== center.name.trim().toLowerCase()) {
+            const dup = await db.execute({
+              sql: "SELECT id FROM centers WHERE LOWER(TRIM(name)) = LOWER(?) AND id != ? LIMIT 1",
+              args: [trimmedName, center.id],
+            });
+            if (dup.rows.length > 0) {
+              throw new Error(`يوجد مركز آخر مسجل بالفعل باسم "${trimmedName}".`);
+            }
+          }
+          finalName = trimmedName;
+        }
+
+        if (hasNameUpdate && finalName !== center.name) {
+          await db.batch(
+            [
+              {
+                sql: "UPDATE centers SET name = ?, evaluation_days = ? WHERE id = ?",
+                args: [finalName, evaluationDaysJson, center.id],
+              },
+              {
+                sql: "INSERT OR REPLACE INTO center_settings (center_id, key, value) VALUES (?, ?, ?)",
+                args: [center.id, "hospital_name", finalName],
+              },
+            ],
+            "write"
+          );
+          updateCachedSettingsInMemory(center.id, { hospital_name: finalName });
+        } else {
+          await db.execute({
+            sql: "UPDATE centers SET evaluation_days = ? WHERE id = ?",
+            args: [evaluationDaysJson, center.id],
+          });
+        }
+
+        result = {
+          success: true,
+          center: {
+            id: center.id,
+            name: finalName,
+            evaluationDays,
+          },
+        };
         break;
       }
 
